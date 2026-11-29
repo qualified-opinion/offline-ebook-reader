@@ -2,7 +2,7 @@ name: Android Release
 on:
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write  # to publish the signed APK on the Releases page
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -61,6 +61,22 @@ jobs:
           name: Offline-Reader-${{ steps.apk.outputs.version }}
           path: ${{ runner.temp }}/Offline-Reader-${{ steps.apk.outputs.version }}.apk
           if-no-files-found: error
+      - name: Publish on the Releases page
+        # Only builds from main become public releases; other branches keep just the run artifact.
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.apk.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          apk="$RUNNER_TEMP/Offline-Reader-$VERSION.apk"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            # Running again for the same version replaces the APK on the existing release.
+            gh release upload "$tag" "$apk" --clobber
+          else
+            gh release create "$tag" "$apk" --target "$GITHUB_SHA" --title "Offline Reader $tag" --generate-notes
+          fi
       - name: Delete release keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/release.jks"

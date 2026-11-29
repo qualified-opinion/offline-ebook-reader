@@ -39,8 +39,10 @@ Add these repository secrets under **Settings > Secrets and variables > Actions*
 - `KEY_PASSWORD`: Password for that signing key.
 
 In **Actions > Android Release > Run workflow**, select the branch and run it by hand.
-Download the `Offline-Reader-<versionName>` artifact; it contains the signed
-`Offline-Reader-<versionName>.apk`. Release builds without all four signing environment
+Run from `main`, it publishes the signed `Offline-Reader-<versionName>.apk` on the
+**Releases** page under the tag `v<versionName>` (running it again for the same version
+replaces the APK). Every run also keeps the APK as the `Offline-Reader-<versionName>`
+run artifact. Release builds without all four signing environment
 variables stay unsigned.
 
 A release-signed APK cannot install over a debug build. Export a library backup first,
