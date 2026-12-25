@@ -61,6 +61,9 @@ uninstall the debug build, then install the signed APK and restore the backup.
   Scroll vertically in both EPUB and PDF.
 - Tap the page or the bottom chevron to show/hide controls. Controls also hide after
   a short idle period. Use the contents icon, bookmark buttons, or appearance button.
+- After a jump (slider, Contents, page number or bookmark), a **Back to** button returns to the
+  place you were reading. The cross beside it dismisses it. Once you read on, it shows only with the controls.
+- A deleted bookmark stays in the Bookmarks list with **Undo** until you close the book.
 - PDFs have page navigation and a separate pinch/pan zoom view. Tap **Done** to leave zoom.
 - Use **Remove from library** in a book's details to remove the imported copy and its bookmarks.
   The original file is retained. Uninstalling the app deletes the private library.

@@ -8,9 +8,11 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -35,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,6 +77,8 @@ fun ReaderScreen(book: Book, vm: ReaderViewModel, preferences: Preferences) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
     val bookmarks by vm.bookmarks.collectAsStateWithLifecycle()
+    val deletedBookmarks by vm.deletedBookmarks.collectAsStateWithLifecycle()
+    val returnSpot by vm.returnSpot.collectAsStateWithLifecycle()
     // Preferences keep the stored choice (for example "System"); pages use the resolved paper.
     val paper = resolvePaper(preferences.theme, isSystemInDarkTheme())
     val currentIndex by remember { derivedStateOf { list.firstVisibleItemIndex } }
@@ -135,13 +140,18 @@ fun ReaderScreen(book: Book, vm: ReaderViewModel, preferences: Preferences) {
     LaunchedEffect(controls, panel, list.isScrollInProgress, dragging) {
         if (controls && panel == null && dragging == null) { delay(7000); controls = false }
     }
-    fun jump(index: Int, offset: Int = 0) {
+    fun jump(index: Int, offset: Int = 0, goingBack: Boolean = false) {
         jumpJob?.cancel()
+        val fromIndex = list.firstVisibleItemIndex
+        val fromOffset = list.firstVisibleItemScrollOffset
+        val fromProgress = readingProgress(list, book.units)
         jumpJob = scope.launch {
             val target = index.coerceIn(0, book.units - 1)
             // Restore bookmark offsets against real text, rather than a loading placeholder.
             document?.let { loaded -> textCache.preload(target, loaded.blocks) { vm.repository.text(book, it) } }
             list.scrollToItem(target, offset)
+            if (goingBack) vm.clearReturnSpot()
+            else vm.jumped(fromIndex, fromOffset, fromProgress, list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
             panel = null
             dragging = null
         }
@@ -214,6 +224,20 @@ fun ReaderScreen(book: Book, vm: ReaderViewModel, preferences: Preferences) {
                         }
                     }
                 }
+                // Stays while looking around after a jump; once reading on, it shows with the controls.
+                returnSpot?.takeIf { it.bookId == book.id && (controls || it.isNearLanding(currentIndex, book.format)) }?.let { spot ->
+                    Surface(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp), shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surface, shadowElevation = 4.dp) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { jump(spot.index, spot.offset, goingBack = true) }) {
+                                Icon(Icons.AutoMirrored.Filled.Undo, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(returnLabel(spot, book.format))
+                            }
+                            IconButton(onClick = { vm.clearReturnSpot() }) { Icon(Icons.Default.Close, "Stay here") }
+                        }
+                    }
+                }
                 Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(readingLine(book.format, currentIndex, book.units, currentProgress, document?.contents.orEmpty()), Modifier.weight(1f),
                         style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -227,10 +251,15 @@ fun ReaderScreen(book: Book, vm: ReaderViewModel, preferences: Preferences) {
             "Appearance" -> AppearancePanel(preferences, book.format == "PDF", vm::settings)
             "Bookmarks" -> {
                 Text("Bookmarks", Modifier.padding(24.dp), style = MaterialTheme.typography.headlineSmall)
-                if (bookmarks.isEmpty()) Text("Save a spot with the bookmark button while reading.", Modifier.padding(24.dp))
+                val rows = remember(bookmarks, deletedBookmarks) { bookmarkRows(bookmarks, deletedBookmarks) }
+                if (rows.isEmpty()) Text("Save a spot with the bookmark button while reading.", Modifier.padding(24.dp))
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
-                    items(bookmarks, key = { it.id }) { bookmark ->
-                        ListItem(headlineContent = { Text(bookmark.label) }, modifier = Modifier.clickable { jump(bookmark.position, bookmark.offset) },
+                    items(rows, key = { it.id }) { bookmark ->
+                        if (deletedBookmarks.any { it.id == bookmark.id }) ListItem(
+                            headlineContent = { Text(bookmark.label, color = MaterialTheme.colorScheme.onSurfaceVariant, textDecoration = TextDecoration.LineThrough) },
+                            supportingContent = { Text("Deleted") },
+                            trailingContent = { TextButton(onClick = { vm.undoDeleteBookmark(bookmark) }) { Text("Undo") } })
+                        else ListItem(headlineContent = { Text(bookmark.label) }, modifier = Modifier.clickable { jump(bookmark.position, bookmark.offset) },
                             trailingContent = { IconButton(onClick = { vm.deleteBookmark(bookmark) }) { Icon(Icons.Default.DeleteOutline, "Delete bookmark") } })
                     }
                 }
