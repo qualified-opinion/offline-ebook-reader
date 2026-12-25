@@ -27,6 +27,12 @@ class ReaderViewModel internal constructor(application: Application, private val
     val message = _message.asStateFlow()
     private val _bookmarks = MutableStateFlow<List<Bookmark>>(emptyList())
     val bookmarks = _bookmarks.asStateFlow()
+    /** Bookmarks deleted since the book was opened; they stay listed with an Undo until it is closed. */
+    private val _deletedBookmarks = MutableStateFlow<List<Bookmark>>(emptyList())
+    val deletedBookmarks = _deletedBookmarks.asStateFlow()
+    private val bookmarkWrites = Mutex()
+    private val _returnSpot = MutableStateFlow(savedState.get<ReturnSpot>("returnSpot"))
+    internal val returnSpot = _returnSpot.asStateFlow()
     private var bookmarkJob: Job? = null
     private val importMutex = Mutex()
     private var latest: ReadingPosition? = null
@@ -41,6 +47,7 @@ class ReaderViewModel internal constructor(application: Application, private val
         latest = ReadingPosition(book.id, book.position, book.offset, book.progress)
         _active.value = book
         savedState["activeBook"] = book.id
+        _deletedBookmarks.value = emptyList()
         bookmarkJob?.cancel()
         bookmarkJob = viewModelScope.launch { dao.bookmarks(book.id).collect { _bookmarks.value = it } }
     }
@@ -124,6 +131,14 @@ class ReaderViewModel internal constructor(application: Application, private val
         latest = ReadingPosition(book.id, index.coerceIn(0, book.units - 1), offset.coerceAtLeast(0), progress.coerceIn(0f, 1f))
         flush()
     }
+    /** Remembers where the reader was before a jump by the slider, Contents, a page number or a bookmark. */
+    internal fun jumped(fromIndex: Int, fromOffset: Int, fromProgress: Float, toIndex: Int, toOffset: Int) {
+        val book = _active.value ?: return
+        setReturnSpot(afterJump(_returnSpot.value, ReadingPosition(book.id, fromIndex, fromOffset, fromProgress),
+            book.format, toIndex, toOffset))
+    }
+    fun clearReturnSpot() { setReturnSpot(null) }
+    private fun setReturnSpot(spot: ReturnSpot?) { _returnSpot.value = spot; savedState["returnSpot"] = spot }
     fun flush() { latest?.let { saver.enqueue(it) } }
     override fun onCleared() { flush(); super.onCleared() }
     fun bookmark(contents: List<ContentsEntry> = emptyList()) {
@@ -138,7 +153,22 @@ class ReaderViewModel internal constructor(application: Application, private val
             _message.value = "Bookmark saved."
         }
     }
-    fun deleteBookmark(bookmark: Bookmark) { viewModelScope.launch { dao.deleteBookmark(bookmark.id) } }
+    fun deleteBookmark(bookmark: Bookmark) {
+        if (_deletedBookmarks.value.any { it.id == bookmark.id }) return
+        _deletedBookmarks.value += bookmark
+        viewModelScope.launch { bookmarkWrites.withLock { dao.deleteBookmark(bookmark.id) } }
+    }
+    fun undoDeleteBookmark(bookmark: Bookmark) { viewModelScope.launch {
+        bookmarkWrites.withLock {
+            // A second tap on Undo finds the bookmark already back.
+            if (_deletedBookmarks.value.none { it.id == bookmark.id }) return@withLock
+            try {
+                dao.bookmark(bookmark)
+                _deletedBookmarks.value = _deletedBookmarks.value.filter { it.id != bookmark.id }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { _message.value = "The bookmark couldn't be put back. Check free storage and try again." }
+        }
+    } }
     fun settings(value: Preferences) { viewModelScope.launch { dao.preferences(value) } }
     fun delete(book: Book) { viewModelScope.launch {
         importMutex.withLock {

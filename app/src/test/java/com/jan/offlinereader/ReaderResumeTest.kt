@@ -120,4 +120,46 @@ class ReaderResumeTest {
         recreated.open(book)
         assertSpot(active(recreated), 24, 71, .24f)
     }
+
+    @Test fun strayJumpCanBeTakenBackEvenAfterClosingTheBook() = runBlocking {
+        val book = book()
+        val state = SavedStateHandle()
+        val (vm) = reader(state)
+        vm.open(book); active(vm)
+        vm.position(42, 87, .42f)
+        vm.jumped(42, 87, .42f, 90, 0)
+        vm.position(90, 0, .9f)
+        vm.close()
+        vm.open(book); active(vm)
+        val spot = vm.returnSpot.value!!
+        assertEquals(book.id, spot.bookId)
+        assertEquals(42, spot.index); assertEquals(87, spot.offset)
+        // Android may restart the app in between; the saved state brings the offer back.
+        val (recreated) = reader(SavedStateHandle(mapOf("activeBook" to book.id, "returnSpot" to state.get<ReturnSpot>("returnSpot"))))
+        assertEquals(spot, recreated.returnSpot.value)
+        vm.clearReturnSpot()
+        assertNull(vm.returnSpot.value)
+        assertNull(state.get<ReturnSpot>("returnSpot"))
+    }
+
+    @Test fun deletedBookmarkCanBePutBackUnchanged() = runBlocking {
+        val book = book()
+        database.dao().bookmark(Bookmark(bookId = book.id, position = 24, offset = 71, label = "Chapter 2 · 24%", created = 5))
+        val (vm) = reader()
+        vm.open(book); active(vm)
+        val mark = withTimeout(5000) { vm.bookmarks.first { it.isNotEmpty() }.single() }
+        vm.deleteBookmark(mark)
+        vm.deleteBookmark(mark) // A double tap on the bin.
+        withTimeout(5000) { database.dao().bookmarks(book.id).first { it.isEmpty() } }
+        assertEquals(listOf(mark), vm.deletedBookmarks.value)
+        vm.undoDeleteBookmark(mark)
+        vm.undoDeleteBookmark(mark) // A double tap on Undo must not add it twice.
+        withTimeout(5000) { vm.deletedBookmarks.first { it.isEmpty() } }
+        assertEquals(listOf(mark), withTimeout(5000) { database.dao().bookmarks(book.id).first { it.isNotEmpty() } })
+        // Closing and opening the book ends the chance to undo.
+        vm.deleteBookmark(mark)
+        withTimeout(5000) { database.dao().bookmarks(book.id).first { it.isEmpty() } }
+        vm.close(); vm.open(book); active(vm)
+        assertTrue(vm.deletedBookmarks.value.isEmpty())
+    }
 }
