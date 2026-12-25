@@ -147,7 +147,10 @@ fun ReaderScreen(book: Book, vm: ReaderViewModel, preferences: Preferences) {
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    val touches = remember { touchSignals() }
+    if (ready) KeepScreenOnWhileReading(touches) { Triple(list.firstVisibleItemIndex, panel, zoomPage) }
+
+    BoxWithConstraints(Modifier.fillMaxSize().noticeTouches(touches).background(MaterialTheme.colorScheme.background)) {
         val margin = if (maxWidth >= 700.dp) 64.dp else 24.dp
         if (failure != null) {
             Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -265,7 +268,7 @@ fun ReaderScreen(book: Book, vm: ReaderViewModel, preferences: Preferences) {
     }
     zoomPage?.let { index ->
         Dialog(onDismissRequest = { zoomPage = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            PdfZoom(pdf!!, index, ratios[index], paper, onDone = { zoomPage = null })
+            Box(Modifier.noticeTouches(touches)) { PdfZoom(pdf!!, index, ratios[index], paper, onDone = { zoomPage = null }) }
         }
     }
 }

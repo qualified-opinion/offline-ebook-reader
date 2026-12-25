@@ -61,6 +61,8 @@ uninstall the debug build, then install the signed APK and restore the backup.
   Scroll vertically in both EPUB and PDF.
 - Tap the page or the bottom chevron to show/hide controls. Controls also hide after
   a short idle period. Use the contents icon, bookmark buttons, or appearance button.
+- The screen stays on while a book is open. After 10 minutes without a touch or scroll, the phone's
+  own screen timeout takes over again.
 - PDFs have page navigation and a separate pinch/pan zoom view. Tap **Done** to leave zoom.
 - Use **Remove from library** in a book's details to remove the imported copy and its bookmarks.
   The original file is retained. Uninstalling the app deletes the private library.
@@ -135,6 +137,7 @@ protect against malformed or unexpectedly huge content; they are shown as import
 - `ShelfLayout.kt`: shelf sorting, grouping, spine sizes and packing, cover colour picking.
 - `BookColours.kt`: each book's main colour, from a tiny copy of its cover.
 - `ReaderScreen.kt`: reading UI, contents/bookmarks/preferences, lifecycle saving.
+- `KeepAwake.kt`: keeps the screen on while reading.
 - `PdfSource.kt`: serialized background PDF rendering and resource lifecycle.
 
 The Gradle wrapper is included. Dependencies are pinned to a compatible toolchain rather
