@@ -196,9 +196,9 @@ class BookRepository(private val context: Context, private val dao: ReaderDao) {
 
     private fun importEpub(file: File, dir: File, writer: IndexWriter): Triple<String, String, String?> = ZipFile(file).use { zip ->
         var expanded = 0L
-        fun bytes(path: String, limit: Int = 8 * 1024 * 1024): ByteArray {
+        fun bytes(path: String): ByteArray {
             val entry = zip.getEntry(path) ?: error("The EPUB is missing a required file: $path")
-            val data = zip.getInputStream(entry).use { it.readBytesLimited(limit) }
+            val data = zip.getInputStream(entry).use { it.readBytesLimited(8 * 1024 * 1024) }
             expanded += data.size
             require(expanded <= 100L * 1024 * 1024) { "This EPUB expands beyond the 100 MB safety limit." }
             return data
@@ -221,11 +221,16 @@ class BookRepository(private val context: Context, private val dao: ReaderDao) {
         val coverId = opf.select("meta[name=cover]").firstOrNull()?.attr("content")
         val coverItem = items.values.firstOrNull { "cover-image" in it.attr("properties").split(' ') } ?: items[coverId]
         val imageCache = mutableMapOf<String, Block?>()
+        // Pictures have their own limit, so a richly illustrated book doesn't use up the one for text.
+        var pictureBytes = 0L
         fun image(path: String): Block? {
             // containsKey also recognizes a cached failure (null).
             if (imageCache.containsKey(path)) return imageCache[path]
             val saved = runCatching {
-                val data = bytes(path, 12 * 1024 * 1024)
+                val entry = zip.getEntry(path) ?: return@runCatching null
+                if (pictureBytes >= MAX_PICTURE_BYTES) return@runCatching null
+                val data = zip.getInputStream(entry).use { it.readBytesLimited(12 * 1024 * 1024) }
+                pictureBytes += data.size
                 val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
                 if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
@@ -236,33 +241,44 @@ class BookRepository(private val context: Context, private val dao: ReaderDao) {
             imageCache[path] = saved
             return saved
         }
-        coverItem?.let { cover = image(resolve(opfPath, it.attr("href")))?.image }
+        /** A picture inside the book; one on the web or written into the page is left out. */
+        fun picture(base: String, href: String): Block? = resolveInside(base, href)?.let(::image)
+        coverItem?.let { cover = picture(opfPath, it.attr("href"))?.image }
         val fallback = mutableListOf<ContentsEntry>()
+        var sections = 0
+        var afterMissing = false
         opf.select("spine > itemref").filter { it.attr("linear") != "no" }.forEachIndexed { index, ref ->
-            val item = items[ref.attr("idref")] ?: error("The EPUB has a broken reading order.")
-            val path = resolve(opfPath, item.attr("href"))
+            val path = items[ref.attr("idref")]?.attr("href")?.ifBlank { null }?.let { resolveInside(opfPath, it) }
+            if (path == null || zip.getEntry(path) == null) {
+                // Say so in the text, so a gap in the file isn't mistaken for the book itself.
+                if (!afterMissing) writer.text("[A part of this book is missing from the file, so it was left out.]")
+                afterMissing = true
+                return@forEachIndexed
+            }
+            afterMissing = false
+            sections++
             val doc = Jsoup.parse(String(bytes(path), Charsets.UTF_8))
             val label = doc.selectFirst("h1, h2, title")?.text()?.ifBlank { null } ?: "Section ${index + 1}"
             fallback += ContentsEntry(label, writer.blocks.size)
             writer.anchors[path] = writer.blocks.size
-            writer.html(doc.body(), path) { href -> image(resolve(path, href)) }
+            writer.html(doc.body(), path) { href -> picture(path, href) }
         }
+        require(sections > 0 || !afterMissing) { "This EPUB's chapters are missing. The file may be incomplete." }
         val toc = mutableListOf<ContentsEntry>()
-        val nav = items.values.firstOrNull { "nav" in it.attr("properties").split(' ') }
+        // A missing contents page only costs the chapter names, never the book.
+        fun contentsPage(href: String): String? = resolveInside(opfPath, href)?.takeIf { zip.getEntry(it) != null }
+        val nav = items.values.firstOrNull { "nav" in it.attr("properties").split(' ') }?.let { contentsPage(it.attr("href")) }
+        val ncx = items.values.firstOrNull { it.attr("media-type") == "application/x-dtbncx+xml" }?.let { contentsPage(it.attr("href")) }
         if (nav != null) {
-            val path = resolve(opfPath, nav.attr("href"))
-            val doc = xml(path)
+            val doc = xml(nav)
             val navElement = doc.select("nav").firstOrNull { it.attr("epub:type").split(' ').contains("toc") } ?: doc.selectFirst("nav")
             navElement?.select("a[href]")?.forEach { a ->
-                writer.anchorPosition(path, a.attr("href"))?.let { toc += ContentsEntry(a.text(), it) }
+                writer.anchorPosition(nav, a.attr("href"))?.let { toc += ContentsEntry(a.text(), it) }
             }
-        } else {
-            items.values.firstOrNull { it.attr("media-type") == "application/x-dtbncx+xml" }?.let { item ->
-                val path = resolve(opfPath, item.attr("href"))
-                xml(path).select("navPoint").forEach { point ->
-                    val src = point.selectFirst("content")?.attr("src").orEmpty()
-                    writer.anchorPosition(path, src)?.let { toc += ContentsEntry(point.selectFirst("navLabel")?.text().orEmpty(), it) }
-                }
+        } else if (ncx != null) {
+            xml(ncx).select("navPoint").forEach { point ->
+                val src = point.selectFirst("content")?.attr("src").orEmpty()
+                writer.anchorPosition(ncx, src)?.let { toc += ContentsEntry(point.selectFirst("navLabel")?.text().orEmpty(), it) }
             }
         }
         writer.contents += (toc.ifEmpty { fallback }).filter { it.position < writer.blocks.size }
@@ -296,6 +312,10 @@ internal fun resolve(base: String, href: String): String {
     require(decoded.scheme == null && decoded.host == null) { "External book content isn't supported." }
     return decoded.path.removePrefix("/")
 }
+/** Like [resolve], but null for an address on the web, a picture written into the page or a broken link. */
+internal fun resolveInside(base: String, href: String): String? =
+    try { resolve(base, href) } catch (_: IllegalArgumentException) { null }
+private const val MAX_PICTURE_BYTES = 500L * 1024 * 1024
 private fun InputStream.readBytesLimited(max: Int): ByteArray {
     val result = ByteArrayOutputStream()
     val buffer = ByteArray(8192)
@@ -353,7 +373,7 @@ private class IndexWriter(dir: File) : Closeable {
         walk(root); flush()
     }
     fun anchorPosition(base: String, href: String): Int? {
-        val path = resolve(base, href)
+        val path = resolveInside(base, href) ?: return null
         val fragment = href.substringAfter('#', "")
         val decodedFragment = runCatching { java.net.URLDecoder.decode(fragment.replace("+", "%2B"), "UTF-8") }.getOrDefault(fragment)
         return anchors[if (fragment.isBlank()) path else "$path#$decodedFragment"] ?: anchors[path]

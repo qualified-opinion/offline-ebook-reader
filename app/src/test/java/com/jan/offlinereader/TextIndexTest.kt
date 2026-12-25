@@ -95,4 +95,9 @@ class TextIndexTest {
             catch (_: IllegalArgumentException) { }
         }
     }
+    @Test fun addressesOutsideTheBookAreSkippedInsteadOfFailing() {
+        listOf("https://example.com/a.png", "//example.com/a.png", "data:image/png;base64,iVBORw0KGgo=",
+            "mailto:someone@example.com", "http://[broken", "a|b.png").forEach { assertNull(it, resolveInside("OPS/text/one.xhtml", it)) }
+        assertEquals("OPS/images/a.png", resolveInside("OPS/text/one.xhtml", "../images/a.png"))
+    }
 }
