@@ -65,6 +65,8 @@ uninstall the debug build, then install the signed APK and restore the backup.
   place you were reading. The cross beside it dismisses it. Once you read on, it shows only with the controls.
 - A deleted bookmark stays in the Bookmarks list with **Undo** until you close the book.
 - PDFs have page navigation and a separate pinch/pan zoom view. Tap **Done** to leave zoom.
+- The screen stays on while a book is open. After 10 minutes without a touch or scroll, the phone's
+  own screen timeout takes over again.
 - Use **Remove from library** in a book's details to remove the imported copy and its bookmarks.
   The original file is retained. Uninstalling the app deletes the private library.
 
@@ -139,6 +141,7 @@ protect against malformed or unexpectedly huge content; they are shown as import
 - `ShelfLayout.kt`: shelf sorting, grouping, spine sizes and packing, cover colour picking.
 - `BookColours.kt`: each book's main colour, from a tiny copy of its cover.
 - `ReaderScreen.kt`: reading UI, contents/bookmarks/preferences, lifecycle saving.
+- `KeepAwake.kt`: keeps the screen on while reading.
 - `PdfSource.kt`: serialized background PDF rendering and resource lifecycle.
 
 The Gradle wrapper is included. Dependencies are pinned to a compatible toolchain rather
