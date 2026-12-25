@@ -424,4 +424,60 @@ class RepositoryTest {
         assertTrue(database.dao().books().first().isEmpty())
         assertEquals(before, root.listFiles()?.size ?: 0)
     }
+
+    private val container = """<container><rootfiles><rootfile full-path="OPS/package.opf"/></rootfiles></container>"""
+    private suspend fun texts(book: Book) = repository.document(book).blocks.map { repository.text(book, it) }
+
+    @Test fun webAndInlinePicturesAreLeftOutAndTheRestOfTheBookOpens() = runBlocking {
+        writeEpub("web-picture.epub", linkedMapOf(
+            "META-INF/container.xml" to container,
+            "OPS/package.opf" to """<package><manifest><item id="cover" href="https://example.com/cover.jpg" properties="cover-image"/><item id="one" href="one.xhtml"/><item id="nav" href="nav.xhtml" properties="nav"/></manifest><spine><itemref idref="one"/></spine></package>""",
+            "OPS/one.xhtml" to """<html><body><p id="a">Before.</p><img src="https://example.com/a.png" alt="A map"/><p>Between.</p><img src="data:image/png;base64,iVBORw0KGgo="/><img src="http://[broken"/><p>After.</p></body></html>""",
+            "OPS/nav.xhtml" to """<html><body><nav epub:type="toc"><a href="https://example.com">Publisher</a><a href="one.xhtml#a">Start</a></nav></body></html>"""
+        ))
+        val book = repository.import(uri("web-picture.epub")).book
+        assertNull(book.cover)
+        assertEquals(listOf("Before.", "A map", "Between.", "After."), texts(book))
+        assertEquals(listOf(ContentsEntry("Start", 0)), repository.document(book).contents)
+    }
+
+    @Test fun missingChaptersAreNotedAndTheRestOfTheBookOpens() = runBlocking {
+        writeEpub("gap.epub", linkedMapOf(
+            "META-INF/container.xml" to container,
+            "OPS/package.opf" to """<package><manifest><item id="one" href="one.xhtml"/><item id="two" href="two.xhtml"/><item id="three" href="three.xhtml"/><item id="nav" href="nav.xhtml" properties="nav"/></manifest><spine><itemref idref="one"/><itemref idref="two"/><itemref idref="unknown"/><itemref idref="three"/></spine></package>""",
+            "OPS/one.xhtml" to "<html><body><h1>One</h1><p>First.</p></body></html>",
+            "OPS/three.xhtml" to "<html><body><h1>Three</h1><p>Third.</p></body></html>"
+        ))
+        val book = repository.import(uri("gap.epub")).book
+        assertEquals(listOf("One", "First.", "[A part of this book is missing from the file, so it was left out.]", "Three", "Third."), texts(book))
+        // The contents page is missing too, so the chapters' own headings are used.
+        assertEquals(listOf(ContentsEntry("One", 0), ContentsEntry("Three", 3)), repository.document(book).contents)
+    }
+
+    @Test fun epubWithoutAnyChapterFileIsStillRefused() = runBlocking {
+        writeEpub("empty.epub", linkedMapOf(
+            "META-INF/container.xml" to container,
+            "OPS/package.opf" to """<package><manifest><item id="one" href="one.xhtml"/></manifest><spine><itemref idref="one"/></spine></package>"""
+        ))
+        try { repository.import(uri("empty.epub")); fail("An EPUB without chapters was accepted") }
+        catch (e: IllegalArgumentException) { assertTrue(e.message!!.contains("chapters are missing")) }
+        assertTrue(database.dao().books().first().isEmpty())
+    }
+
+    @Test fun manyLargePicturesDoNotUseUpTheTextLimit() = runBlocking {
+        org.robolectric.shadows.ShadowBitmapFactory.setAllowInvalidImageData(false)
+        // Eleven different 10 MB files pass the 100 MB text limit; zeros keep the EPUB itself tiny.
+        val pictures = (1..11).map { "OPS/p$it.png" }
+        ZipOutputStream(File(sourceDir, "pictures.epub").outputStream()).use { zip ->
+            fun add(name: String, bytes: ByteArray) { zip.putNextEntry(ZipEntry(name)); zip.write(bytes); zip.closeEntry() }
+            add("META-INF/container.xml", container.toByteArray())
+            add("OPS/package.opf", """<package><manifest><item id="one" href="one.xhtml"/><item id="two" href="two.xhtml"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>""".toByteArray())
+            add("OPS/one.xhtml", ("<html><body><p>Pictures.</p>" + pictures.joinToString("") { """<img src="${it.removePrefix("OPS/")}"/>""" } + "</body></html>").toByteArray())
+            add("OPS/two.xhtml", "<html><body><p>The end.</p></body></html>".toByteArray())
+            val large = ByteArray(10 * 1024 * 1024)
+            pictures.forEach { add(it, large) }
+        }
+        val book = repository.import(uri("pictures.epub")).book
+        assertEquals(listOf("Pictures.", "The end."), texts(book))
+    }
 }

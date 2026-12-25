@@ -97,7 +97,8 @@ restored and its reading position and bookmarks are moved to the nearest matchin
 EPUB uses a calm, consistent reading style rather than reproducing publisher CSS,
 embedded fonts, scripts, complex tables or fixed-page layouts. Local raster EPUB images
 are supported; SVG, math layout and FB2 embedded images are not rendered. External image
-and web resources never load. Image-based EPUBs using only unsupported vector graphics
+and web resources never load; they are left out and the rest of the book opens. A chapter file
+missing from an EPUB is left out too, with a short note in its place. Image-based EPUBs using only unsupported vector graphics
 may not import. MOBI, AZW/AZW3, CBZ and DRM removal are not included.
 PDFs retain their page layout, so font and line spacing apply only to reflowable formats.
 PDF dark/sepia appearance filters the whole page, including pictures. PDF outlines,
@@ -120,8 +121,8 @@ page count. A very abrupt process kill can lose the most recent fraction of a se
 
 Import runs on Dispatchers.IO, uses SHA-256 duplicate detection, and commits the Room row
 only after parsing succeeds. Failed imports clean up their staging directory. Limits:
-1 GB source file, 100 MB normalized text / expanded EPUB processing, 8 MB per EPUB text
-resource, 12 MB per raster image, 16 MB HTML/FB2, and 150,000 text units. These bounds
+1 GB source file, 100 MB normalized text / expanded EPUB text, 8 MB per EPUB text
+resource, 12 MB per raster image and 500 MB of images per EPUB (images beyond that are left out), 16 MB HTML/FB2, and 150,000 text units. These bounds
 protect against malformed or unexpectedly huge content; they are shown as import errors.
 
 ## Code map
